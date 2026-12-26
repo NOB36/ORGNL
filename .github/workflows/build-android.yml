@@ -1,0 +1,91 @@
+
+name: Build AgentFlow V Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'AgentFlowV_Source_v0.6.5_PromptPackRepair.zip'
+      - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out build files
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK platform and Build Tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            echo "Android SDK root was not set." >&2
+            exit 1
+          fi
+          sdkmanager --sdk_root="$SDK_ROOT" --install \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0"
+          test -f "$SDK_ROOT/platforms/android-37.0/android.jar"
+          test -d "$SDK_ROOT/build-tools/36.0.0"
+
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Confirm source archive
+        run: test -f 'AgentFlowV_Source_v0.6.5_PromptPackRepair.zip'
+
+      - name: Extract AgentFlow source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-src
+          unzip -q 'AgentFlowV_Source_v0.6.5_PromptPackRepair.zip' -d build-src
+          test -f build-src/AgentFlowAI/settings.gradle.kts
+          test -f build-src/AgentFlowAI/app/build.gradle.kts
+          test -f build-src/AgentFlowAI/app/src/main/AndroidManifest.xml
+
+      - name: Run unit tests
+        working-directory: build-src/AgentFlowAI
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Build Android APK
+        working-directory: build-src/AgentFlowAI
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentFlow-V-0.6.5-test-reports
+          path: build-src/AgentFlowAI/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentFlow-V-0.6.5-APK
+          path: build-src/AgentFlowAI/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
